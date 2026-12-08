@@ -1,0 +1,6 @@
+apiVersion: v2
+name: orders-api
+description: Orders API with HPA, PDB, probes, IRSA and zero-downtime rolling updates
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

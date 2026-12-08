@@ -1,0 +1,31 @@
+# Ephemeral Jenkins agent pod. ServiceAccount "jenkins-agent" is bound to an IAM role via IRSA
+# (ECR push, EKS describe, SSM put-parameter) so no AWS keys are stored in Jenkins.
+apiVersion: v1
+kind: Pod
+spec:
+  serviceAccountName: jenkins-agent
+  containers:
+    - name: tools
+      image: alpine/k8s:1.30.5        # kubectl, helm, aws-cli
+      command: ["sleep"]
+      args: ["infinity"]
+      resources:
+        requests: { cpu: 500m, memory: 512Mi }
+    - name: kaniko
+      image: gcr.io/kaniko-project/executor:v1.23.2-debug
+      command: ["sleep"]
+      args: ["infinity"]
+      env:
+        - name: AWS_SDK_LOAD_CONFIG
+          value: "true"
+      volumeMounts:
+        - name: docker-config
+          mountPath: /kaniko/.docker
+    - name: trivy
+      image: aquasec/trivy:0.56.2
+      command: ["sleep"]
+      args: ["infinity"]
+  volumes:
+    - name: docker-config
+      configMap:
+        name: kaniko-ecr-config     # {"credsStore":"ecr-login"}

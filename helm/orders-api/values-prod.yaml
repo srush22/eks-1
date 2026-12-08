@@ -1,0 +1,15 @@
+replicaCount: 3
+redis:
+  enabled: false
+  host: "orders-redis.xxxxxx.cache.amazonaws.com"   # ElastiCache endpoint (Terraform output)
+ingress:
+  enabled: true
+  host: orders.example.com
+autoscaling:
+  minReplicas: 3
+  maxReplicas: 15
+podDisruptionBudget:
+  minAvailable: 2
+resources:
+  requests: { cpu: 250m, memory: 256Mi }
+  limits:   { cpu: "1",  memory: 512Mi }

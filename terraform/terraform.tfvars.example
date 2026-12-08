@@ -1,0 +1,7 @@
+region              = "ap-south-1"
+environment         = "prod"
+alert_email         = "you@example.com"
+node_instance_types = ["t3.medium"]
+# Set after the first Helm deploy creates the ALB:
+# alb_arn_suffix    = "app/k8s-ordersprod-orderapi-1a2b3c/0123456789abcdef"
+ecr_cleanup_dry_run = true

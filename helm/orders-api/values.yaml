@@ -1,0 +1,61 @@
+replicaCount: 2
+
+image:
+  repository: orders-api
+  tag: latest
+  pullPolicy: IfNotPresent
+
+env:
+  LOG_LEVEL: INFO
+  CHAOS_ENABLED: "false"
+
+redis:
+  # Use the bundled single-node Redis for dev/kind; point to ElastiCache in prod.
+  enabled: true
+  host: ""
+  port: 6379
+  image: redis:7-alpine
+
+serviceAccount:
+  create: true
+  # IRSA: annotate with the IAM role ARN created by Terraform
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: false
+  className: alb
+  host: ""
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: 500m, memory: 256Mi }
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+rollingUpdate:
+  maxSurge: 25%
+  maxUnavailable: 0
+
+networkPolicy:
+  enabled: true
+
+nodeSelector: {}
+tolerations: []

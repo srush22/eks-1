@@ -1,0 +1,11 @@
+image:
+  repository: orders-api
+  tag: local
+  pullPolicy: Never
+replicaCount: 2
+autoscaling:
+  enabled: false
+networkPolicy:
+  enabled: false
+env:
+  CHAOS_ENABLED: "true"

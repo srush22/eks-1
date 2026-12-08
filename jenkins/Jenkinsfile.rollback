@@ -1,0 +1,41 @@
+// Job "orders-api-rollback": triggered by the alarm_notifier Lambda (or by hand).
+// Rolls the Helm release back to the previous revision and records the tag in SSM.
+pipeline {
+  agent {
+    kubernetes {
+      yamlFile 'jenkins/agent-pod.yaml'
+      defaultContainer 'tools'
+    }
+  }
+  parameters {
+    choice(name: 'ENVIRONMENT', choices: ['prod', 'dev'], description: 'Environment to roll back')
+    string(name: 'REASON', defaultValue: 'manual', description: 'Why (filled in by the Lambda)')
+    string(name: 'REVISION', defaultValue: '', description: 'Helm revision (empty = previous)')
+  }
+  environment {
+    AWS_REGION  = 'ap-south-1'
+    EKS_CLUSTER = 'orders-eks'
+  }
+  options { disableConcurrentBuilds(); timeout(time: 15, unit: 'MINUTES') }
+  stages {
+    stage('Rollback') {
+      steps {
+        sh '''
+          NS=orders-${ENVIRONMENT}
+          aws eks update-kubeconfig --name ${EKS_CLUSTER} --region ${AWS_REGION}
+          echo "Rollback requested: ${REASON}"
+          helm history orders-api -n $NS --max 5
+          helm rollback orders-api ${REVISION} -n $NS --wait --timeout 5m
+          kubectl -n $NS rollout status deploy/orders-api --timeout=120s
+          TAG=$(kubectl -n $NS get deploy orders-api -o jsonpath='{.spec.template.spec.containers[0].image}' | cut -d: -f2)
+          aws ssm put-parameter --name /orders-api/${ENVIRONMENT}/deployed-tag --value "$TAG" \
+            --type String --overwrite --region ${AWS_REGION}
+        '''
+      }
+    }
+  }
+  post {
+    always { slackSend(color: currentBuild.currentResult == 'SUCCESS' ? 'warning' : 'danger',
+                       message: "orders-api ${params.ENVIRONMENT} rollback: ${currentBuild.currentResult} (${params.REASON})") }
+  }
+}

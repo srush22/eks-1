@@ -1,0 +1,57 @@
+# Lightweight PR validation on GitHub (the real CI/CD runs in Jenkins - see Jenkinsfile).
+name: validate
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        component: [app, lambdas]
+    defaults:
+      run:
+        working-directory: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements-dev.txt
+      - run: flake8 --max-line-length 110 .
+      - run: pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t orders-api:ci app
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: orders-api:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: |
+          for f in values-dev.yaml values-prod.yaml values-kind.yaml; do
+            helm lint helm/orders-api -f helm/orders-api/$f
+            helm template orders-api helm/orders-api -f helm/orders-api/$f > /dev/null
+          done
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
