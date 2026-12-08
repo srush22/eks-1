@@ -2,7 +2,7 @@ module "eks" {
   source  = "terraform-aws-modules/eks/aws"
   version = "~> 20.24"
 
-  cluster_name                   = "${var.project}-eks"
+  cluster_name                   = local.cluster_name
   cluster_version                = var.cluster_version
   cluster_endpoint_public_access = true
   enable_irsa                    = true
@@ -22,6 +22,10 @@ module "eks" {
     # Container Insights: node/pod metrics + container logs shipped to CloudWatch via Fluent Bit
     amazon-cloudwatch-observability = {
       service_account_role_arn = module.cloudwatch_agent_irsa.iam_role_arn
+    }
+    # EBS volumes for PersistentVolumeClaims (Jenkins home)
+    aws-ebs-csi-driver = {
+      service_account_role_arn = module.ebs_csi_irsa.iam_role_arn
     }
   }
 
@@ -59,6 +63,20 @@ module "cloudwatch_agent_irsa" {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
       namespace_service_accounts = ["amazon-cloudwatch:cloudwatch-agent"]
+    }
+  }
+}
+
+module "ebs_csi_irsa" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version = "~> 5.46"
+
+  role_name             = "${local.name}-ebs-csi"
+  attach_ebs_csi_policy = true
+  oidc_providers = {
+    main = {
+      provider_arn               = module.eks.oidc_provider_arn
+      namespace_service_accounts = ["kube-system:ebs-csi-controller-sa"]
     }
   }
 }

@@ -7,3 +7,5 @@ autoscaling:
   maxReplicas: 3
 podDisruptionBudget:
   enabled: false
+database:
+  sslmode: disable

@@ -30,4 +30,22 @@ spec:
       ports:
         - port: 6379
 {{- end }}
+{{- if .Values.postgres.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "orders-api.fullname" . }}-postgres
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "orders-api.fullname" . }}-postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "orders-api.selector" . | nindent 14 }}
+      ports:
+        - port: 5432
+{{- end }}
 {{- end }}

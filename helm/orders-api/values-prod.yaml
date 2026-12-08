@@ -1,10 +1,23 @@
 replicaCount: 3
+# Values marked REPLACE come from `terraform output` (see docs/setup-guide.md B8)
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: "REPLACE_WITH_terraform_output_orders_api_role_arn"
+database:
+  host: "REPLACE_WITH_terraform_output_rds_address"
+  credentialsSecret: orders-api-db
+postgres:
+  enabled: false
+externalSecrets:
+  enabled: true
+  remoteSecret: "REPLACE_WITH_terraform_output_rds_secret_arn"
 redis:
   enabled: false
-  host: "orders-redis.xxxxxx.cache.amazonaws.com"   # ElastiCache endpoint (Terraform output)
+  host: "REPLACE_WITH_terraform_output_redis_endpoint"
 ingress:
   enabled: true
-  host: orders.example.com
+  host: ""             # e.g. api.yourdomain.com (needs domain_name in Terraform); empty = ALB DNS name
+  certificateArn: ""   # terraform output acm_certificate_arn
 autoscaling:
   minReplicas: 3
   maxReplicas: 15

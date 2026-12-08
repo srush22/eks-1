@@ -9,3 +9,5 @@ networkPolicy:
   enabled: false
 env:
   CHAOS_ENABLED: "true"
+database:
+  sslmode: disable

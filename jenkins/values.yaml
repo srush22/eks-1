@@ -1,0 +1,44 @@
+# Values for the official Jenkins Helm chart:
+#   helm repo add jenkins https://charts.jenkins.io
+#   helm upgrade --install jenkins jenkins/jenkins -n jenkins -f jenkins/values.yaml \
+#     --set serviceAccountAgent.annotations."eks\.amazonaws\.com/role-arn"=<jenkins_agent_role_arn>
+controller:
+  installPlugins:
+    - kubernetes
+    - workflow-aggregator
+    - git
+    - github-branch-source
+    - configuration-as-code
+    - pipeline-stage-view
+    - pipeline-utility-steps
+    - credentials-binding
+    - timestamper
+    - junit
+    - slack
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { cpu: "1", memory: 2Gi }
+  ingress:
+    enabled: true
+    ingressClassName: alb
+    # With a domain (Terraform domain_name set), pass at install time:
+    #   --set controller.ingress.hostName=jenkins.<domain>
+    #   --set controller.ingress.annotations."alb\.ingress\.kubernetes\.io/certificate-arn"=<acm_certificate_arn>
+    #   --set-string controller.ingress.annotations."alb\.ingress\.kubernetes\.io/listen-ports"='[{"HTTPS":443}]'
+    # ExternalDNS then creates the jenkins.<domain> record automatically.
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/healthcheck-path: /login
+      # Lock the UI to your own IP. The auto-rollback Lambda calls Jenkins from AWS IPs,
+      # so widen this (or put the Lambda in the VPC with an internal ALB) to test that flow.
+      alb.ingress.kubernetes.io/inbound-cidrs: 0.0.0.0/0
+persistence:
+  enabled: true
+  storageClass: gp3
+  size: 20Gi
+
+# Service account used by the agent pods (jenkins/agent-pod.yaml), bound to IAM via IRSA
+serviceAccountAgent:
+  create: true
+  name: jenkins-agent

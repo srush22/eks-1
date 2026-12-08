@@ -1,5 +1,4 @@
 locals {
-  cluster_name  = module.eks.cluster_name
   app_log_group = "/aws/containerinsights/${local.cluster_name}/application"
   alb_enabled   = var.alb_arn_suffix != ""
   alarm_actions = [aws_sns_topic.alerts.arn]
@@ -207,7 +206,7 @@ resource "aws_cloudwatch_dashboard" "orders" {
         {
           type = "metric", x = 0, y = 0, width = 12, height = 6
           properties = {
-            title  = "Requests and 5xx", region = var.region, stat = "Sum", period = 60
+            title = "Requests and 5xx", region = var.region, stat = "Sum", period = 60
             metrics = [
               ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", var.alb_arn_suffix],
               [".", "HTTPCode_Target_5XX_Count", ".", ".", { color = "#d62728" }],
@@ -240,7 +239,7 @@ resource "aws_cloudwatch_dashboard" "orders" {
         {
           type = "metric", x = 8, y = 6, width = 8, height = 6
           properties = {
-            title = "Running pods (HPA)", region = var.region, stat = "Average", period = 60
+            title   = "Running pods (HPA)", region = var.region, stat = "Average", period = 60
             metrics = [["ContainerInsights", "service_number_of_running_pods", "ClusterName", local.cluster_name, "Namespace", "orders-${var.environment}", "Service", "orders-api"]]
           }
         },
@@ -258,19 +257,47 @@ resource "aws_cloudwatch_dashboard" "orders" {
         {
           type = "log", x = 0, y = 12, width = 24, height = 6
           properties = {
-            title  = "Recent errors", region = var.region
-            query  = "SOURCE '${local.app_log_group}' | fields @timestamp, kubernetes.pod_name, log | filter kubernetes.container_name = 'orders-api' and log like /ERROR/ | sort @timestamp desc | limit 20"
-            view   = "table"
+            title = "Recent errors", region = var.region
+            query = "SOURCE '${local.app_log_group}' | fields @timestamp, kubernetes.pod_name, log | filter kubernetes.container_name = 'orders-api' and log like /ERROR/ | sort @timestamp desc | limit 20"
+            view  = "table"
           }
         },
         {
-          type = "alarm", x = 0, y = 18, width = 24, height = 4
+          type = "metric", x = 0, y = 18, width = 8, height = 6
+          properties = {
+            title = "RDS CPU (%) / connections", region = var.region, stat = "Average", period = 60
+            metrics = [
+              ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", aws_db_instance.postgres.identifier],
+              [".", "DatabaseConnections", ".", ".", { yAxis = "right" }],
+            ]
+          }
+        },
+        {
+          type = "metric", x = 8, y = 18, width = 8, height = 6
+          properties = {
+            title = "RDS read/write latency (s)", region = var.region, stat = "Average", period = 60
+            metrics = [
+              ["AWS/RDS", "ReadLatency", "DBInstanceIdentifier", aws_db_instance.postgres.identifier],
+              [".", "WriteLatency", ".", "."],
+            ]
+          }
+        },
+        {
+          type = "metric", x = 16, y = 18, width = 8, height = 6
+          properties = {
+            title   = "Slow queries (>500ms)", region = var.region, stat = "Sum", period = 300
+            metrics = [["OrdersApi/Database", "SlowQueries"]]
+          }
+        },
+        {
+          type = "alarm", x = 0, y = 24, width = 24, height = 4
           properties = {
             title = "Alarm status"
             alarms = concat(
               [aws_cloudwatch_metric_alarm.app_error_logs.arn, aws_cloudwatch_metric_alarm.pod_restarts.arn, aws_cloudwatch_metric_alarm.node_cpu.arn],
               [for a in aws_cloudwatch_metric_alarm.alb_5xx_rate : a.arn],
               [for a in aws_cloudwatch_metric_alarm.alb_latency_p95 : a.arn],
+              [for a in aws_cloudwatch_metric_alarm.rds : a.arn],
             )
           }
         },

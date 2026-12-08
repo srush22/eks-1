@@ -5,7 +5,7 @@ terraform {
     archive = { source = "hashicorp/archive", version = "~> 2.6" }
   }
 
-  # Remote state with locking. Create the bucket/table once (see docs/setup.md), then uncomment.
+  # Remote state with locking. Create the bucket/table once (see docs/setup-guide.md step B1), then uncomment.
   # backend "s3" {
   #   bucket         = "orders-platform-tfstate-<account-id>"
   #   key            = "orders-platform/terraform.tfstate"

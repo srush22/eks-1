@@ -1,6 +1,6 @@
 apiVersion: v2
 name: orders-api
-description: Orders API with HPA, PDB, probes, IRSA and zero-downtime rolling updates
+description: Orders API (EKS) with Postgres/RDS, Redis cache, HPA, PDB, probes, External Secrets, HTTPS ingress and ExternalDNS
 type: application
-version: 1.0.0
-appVersion: "1.0.0"
+version: 2.0.0
+appVersion: "2.0.0"

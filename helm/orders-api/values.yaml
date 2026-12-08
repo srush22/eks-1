@@ -9,6 +9,31 @@ env:
   LOG_LEVEL: INFO
   CHAOS_ENABLED: "false"
 
+# ---------- Database (PostgreSQL) ----------
+database:
+  host: ""            # RDS endpoint in prod; ignored when postgres.enabled=true
+  port: 5432
+  name: orders
+  sslmode: require
+  poolSize: 5
+  # Secret with keys "username" and "password". Created by External Secrets (prod)
+  # or by this chart's dev Postgres (postgres.enabled=true).
+  credentialsSecret: ""
+
+# In-cluster Postgres for dev/kind only (no persistence guarantees)
+postgres:
+  enabled: true
+  image: postgres:16-alpine
+  password: orders-dev-only
+
+# Sync DB credentials from AWS Secrets Manager (RDS-managed secret) into a K8s Secret
+externalSecrets:
+  enabled: false
+  region: ap-south-1
+  remoteSecret: ""          # ARN of the RDS master user secret (terraform output rds_secret_arn)
+  refreshInterval: 5m        # how fast a rotated RDS password reaches the pods
+
+# ---------- Cache (Redis) ----------
 redis:
   # Use the bundled single-node Redis for dev/kind; point to ElastiCache in prod.
   enabled: true
@@ -18,7 +43,7 @@ redis:
 
 serviceAccount:
   create: true
-  # IRSA: annotate with the IAM role ARN created by Terraform
+  # IRSA: annotate with the orders-api IAM role (lets External Secrets read the DB secret)
   annotations: {}
 
 service:
@@ -29,11 +54,14 @@ service:
 ingress:
   enabled: false
   className: alb
-  host: ""
+  host: ""                # e.g. api.example.com; ExternalDNS creates the Route53 record for it
+  certificateArn: ""      # ACM cert (terraform output acm_certificate_arn) -> HTTPS + HTTP->HTTPS redirect
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/group.name: orders
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
 
 resources:
   requests: { cpu: 100m, memory: 128Mi }

@@ -26,12 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t orders-api:ci app
-      - uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: orders-api:ci
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
+      # Run the Trivy CLI from a pinned image instead of aquasecurity/trivy-action:
+      # that action's old tags (0.0.1-0.34.2) were hijacked in March 2026 and deleted (GHSA-69fq-xp46-6x23).
+      - name: Trivy image scan
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.56.2 image --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 --no-progress orders-api:ci
 
   helm:
     runs-on: ubuntu-latest

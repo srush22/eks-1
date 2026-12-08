@@ -19,7 +19,10 @@ echo "-> readiness";   curl -fsS "http://localhost:$PORT/readyz"; echo
 echo "-> create order"
 ID=$(curl -fsS -X POST -H 'Content-Type: application/json' \
       -d '{"item":"smoke-test","quantity":1}' "http://localhost:$PORT/orders" \
-      | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-echo "-> fetch order $ID"
+      | sed -E 's/.*"id": ?"([^"]+)".*/\1/')
+echo "-> fetch order $ID (database, then cache)"
 curl -fsS "http://localhost:$PORT/orders/$ID" | grep -q smoke-test
+curl -fsSI "http://localhost:$PORT/orders/$ID" -X GET | grep -qi "x-cache: hit" || echo "   (cache miss: Redis may be degraded)"
+echo "-> list orders"
+curl -fsS "http://localhost:$PORT/orders?limit=5" | grep -q "$ID"
 echo "Smoke test passed"

@@ -5,19 +5,26 @@ kind: Pod
 spec:
   serviceAccountName: jenkins-agent
   containers:
-    - name: tools
-      image: alpine/k8s:1.30.5        # kubectl, helm, aws-cli
+    - name: tools                     # kubectl, helm, aws-cli, curl
+      image: alpine/k8s:1.30.5
       command: ["sleep"]
       args: ["infinity"]
       resources:
-        requests: { cpu: 500m, memory: 512Mi }
+        requests: { cpu: 250m, memory: 256Mi }
+    - name: python
+      image: python:3.12-slim
+      command: ["sleep"]
+      args: ["infinity"]
+    - name: terraform
+      image: hashicorp/terraform:1.9.8
+      command: ["sleep"]
+      args: ["infinity"]
     - name: kaniko
       image: gcr.io/kaniko-project/executor:v1.23.2-debug
       command: ["sleep"]
       args: ["infinity"]
-      env:
-        - name: AWS_SDK_LOAD_CONFIG
-          value: "true"
+      resources:
+        requests: { cpu: 500m, memory: 1Gi }
       volumeMounts:
         - name: docker-config
           mountPath: /kaniko/.docker

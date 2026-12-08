@@ -4,12 +4,20 @@ kind: Ingress
 metadata:
   name: {{ include "orders-api.fullname" . }}
   labels: {{- include "orders-api.labels" . | nindent 4 }}
-  annotations: {{- toYaml .Values.ingress.annotations | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.ingress.annotations | nindent 4 }}
+    {{- if .Values.ingress.certificateArn }}
+    alb.ingress.kubernetes.io/certificate-arn: {{ .Values.ingress.certificateArn | quote }}
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    {{- end }}
+    {{- if .Values.ingress.host }}
+    external-dns.alpha.kubernetes.io/hostname: {{ .Values.ingress.host | quote }}
+    {{- end }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:
-    - host: {{ .Values.ingress.host | quote }}
-      http:
+    - http:
         paths:
           - path: /
             pathType: Prefix
@@ -17,4 +25,7 @@ spec:
               service:
                 name: {{ include "orders-api.fullname" . }}
                 port: { number: {{ .Values.service.port }} }
+      {{- with .Values.ingress.host }}
+      host: {{ . | quote }}
+      {{- end }}
 {{- end }}

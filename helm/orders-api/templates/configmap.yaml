@@ -6,6 +6,11 @@ metadata:
 data:
   REDIS_HOST: {{ include "orders-api.redisHost" . | quote }}
   REDIS_PORT: {{ .Values.redis.port | quote }}
+  DB_HOST: {{ include "orders-api.dbHost" . | quote }}
+  DB_PORT: {{ .Values.database.port | quote }}
+  DB_NAME: {{ .Values.database.name | quote }}
+  DB_SSLMODE: {{ .Values.database.sslmode | quote }}
+  DB_POOL_SIZE: {{ .Values.database.poolSize | quote }}
   {{- range $k, $v := .Values.env }}
   {{ $k }}: {{ $v | quote }}
   {{- end }}

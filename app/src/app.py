@@ -1,7 +1,10 @@
 """orders-api: a small order service used to demo the platform.
 
-Emits structured JSON logs (one line per request) so CloudWatch Logs metric
-filters and Logs Insights queries can work on fields like status and latency.
+* PostgreSQL (Amazon RDS) is the system of record for orders.
+* Redis (ElastiCache) is a read-through cache and a counter. It is optional:
+  if Redis is down the API keeps working from the database (graceful degradation).
+* Emits structured JSON logs (one line per request) so CloudWatch Logs metric
+  filters and Logs Insights queries can work on fields like status and latency.
 """
 import json
 import logging
@@ -13,11 +16,17 @@ import uuid
 import redis
 from flask import Flask, g, jsonify, request
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from sqlalchemy import insert, select, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from src.db import make_engine, orders
 
 APP_VERSION = os.getenv("APP_VERSION", "dev")
 
 REQUESTS = Counter("http_requests_total", "HTTP requests", ["method", "path", "status"])
 LATENCY = Histogram("http_request_duration_seconds", "Request latency", ["path"])
+CACHE = Counter("orders_cache_total", "Order cache lookups", ["result"])
+CACHE_TTL = int(os.getenv("CACHE_TTL_SECONDS", "300"))
 
 
 class JsonFormatter(logging.Formatter):
@@ -44,10 +53,11 @@ def _logger():
     return log
 
 
-def create_app(redis_client=None):
+def create_app(redis_client=None, engine=None):
     app = Flask(__name__)
     log = _logger()
-    store = redis_client or redis.Redis(
+    engine = engine or make_engine()
+    cache = redis_client or redis.Redis(
         host=os.getenv("REDIS_HOST", "localhost"),
         port=int(os.getenv("REDIS_PORT", "6379")),
         decode_responses=True,
@@ -81,15 +91,32 @@ def create_app(redis_client=None):
         # Liveness: the process is up. Does not touch dependencies.
         return jsonify(status="ok", version=APP_VERSION)
 
+    def cache_call(fn, *args, **kwargs):
+        """Redis is best-effort: log and carry on if it is unavailable."""
+        try:
+            return getattr(cache, fn)(*args, **kwargs)
+        except redis.RedisError as exc:
+            log.warning("redis unavailable", extra={"extra_fields": {"op": fn, "error": str(exc)}})
+            return None
+
+    def serialize(row):
+        return {"id": row.id, "item": row.item, "quantity": row.quantity, "status": row.status,
+                "created_at": row.created_at.isoformat() if row.created_at else None}
+
     @app.get("/readyz")
     def readyz():
-        # Readiness: only take traffic when Redis is reachable.
+        # Readiness: the database is required; Redis is reported but optional.
+        checks = {}
         try:
-            store.ping()
-            return jsonify(status="ready")
-        except redis.RedisError as exc:
-            log.error("redis not reachable", extra={"extra_fields": {"error": str(exc)}})
-            return jsonify(status="not-ready"), 503
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            checks["database"] = "ok"
+        except SQLAlchemyError as exc:
+            log.error("database not reachable", extra={"extra_fields": {"error": str(exc)[:300]}})
+            checks["database"] = "down"
+        checks["cache"] = "ok" if cache_call("ping") else "degraded"
+        ready = checks["database"] == "ok"
+        return jsonify(status="ready" if ready else "not-ready", checks=checks), (200 if ready else 503)
 
     @app.get("/metrics")
     def metrics():
@@ -99,25 +126,43 @@ def create_app(redis_client=None):
     def create_order():
         body = request.get_json(silent=True) or {}
         item, qty = body.get("item"), body.get("quantity", 1)
-        if not item or not isinstance(qty, int) or qty < 1:
-            return jsonify(error="item (string) and quantity (int >= 1) are required"), 400
+        if not item or not isinstance(item, str) or len(item) > 200 or not isinstance(qty, int) or qty < 1:
+            return jsonify(error="item (string <= 200 chars) and quantity (int >= 1) are required"), 400
         order_id = str(uuid.uuid4())
-        order = {"id": order_id, "item": item, "quantity": qty, "status": "CREATED"}
-        store.hset(f"order:{order_id}", mapping={k: str(v) for k, v in order.items()})
-        store.incr("stats:orders_created")
-        return jsonify(order), 201
+        with engine.begin() as conn:
+            conn.execute(insert(orders).values(id=order_id, item=item, quantity=qty, status="CREATED"))
+            row = conn.execute(select(orders).where(orders.c.id == order_id)).one()
+        cache_call("incr", "stats:orders_created")
+        return jsonify(serialize(row)), 201
 
     @app.get("/orders/<order_id>")
     def get_order(order_id):
-        data = store.hgetall(f"order:{order_id}")
-        if not data:
+        cached = cache_call("get", f"order:{order_id}")
+        if cached:
+            CACHE.labels("hit").inc()
+            return app.response_class(cached, mimetype="application/json", headers={"X-Cache": "HIT"})
+        CACHE.labels("miss").inc()
+        with engine.connect() as conn:
+            row = conn.execute(select(orders).where(orders.c.id == order_id)).one_or_none()
+        if row is None:
             return jsonify(error="not found"), 404
-        data["quantity"] = int(data["quantity"])
-        return jsonify(data)
+        payload = json.dumps(serialize(row))
+        cache_call("setex", f"order:{order_id}", CACHE_TTL, payload)
+        return app.response_class(payload, mimetype="application/json", headers={"X-Cache": "MISS"})
+
+    @app.get("/orders")
+    def list_orders():
+        limit = min(request.args.get("limit", 20, type=int), 100)
+        with engine.connect() as conn:
+            rows = conn.execute(select(orders).order_by(orders.c.created_at.desc()).limit(limit)).all()
+        return jsonify([serialize(r) for r in rows])
 
     @app.get("/stats")
     def stats():
-        return jsonify(orders_created=int(store.get("stats:orders_created") or 0))
+        with engine.connect() as conn:
+            total = conn.execute(text("SELECT COUNT(*) FROM orders")).scalar_one()
+        return jsonify(orders_total=total,
+                       orders_created_counter=int(cache_call("get", "stats:orders_created") or 0))
 
     @app.get("/chaos/error")
     def chaos_error():

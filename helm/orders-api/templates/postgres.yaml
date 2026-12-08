@@ -1,0 +1,58 @@
+{{- if .Values.postgres.enabled }}
+# Dev/kind only. Prod uses Amazon RDS (postgres.enabled=false).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "orders-api.fullname" . }}-postgres
+type: Opaque
+stringData:
+  username: orders
+  password: {{ .Values.postgres.password | quote }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "orders-api.fullname" . }}-postgres
+spec:
+  serviceName: {{ include "orders-api.fullname" . }}-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "orders-api.fullname" . }}-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "orders-api.fullname" . }}-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          ports: [{ containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_DB, value: {{ .Values.database.name | quote }} }
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: {{ include "orders-api.fullname" . }}-postgres, key: username } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "orders-api.fullname" . }}-postgres, key: password } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""] }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orders-api.fullname" . }}-postgres
+spec:
+  selector:
+    app.kubernetes.io/name: {{ include "orders-api.fullname" . }}-postgres
+  ports: [{ port: 5432, targetPort: 5432 }]
+{{- end }}

@@ -1,16 +1,22 @@
-# Orders Platform on AWS EKS: CI/CD, Observability and Self-Healing
+# Orders Platform on AWS: Route53 → ALB → EKS → RDS, with CI/CD, Observability and Self-Healing
 
-[![validate](https://github.com/mihirnarkar/eks-devops-platform/actions/workflows/validate.yml/badge.svg)](https://github.com/mihirnarkar/eks-devops-platform/actions/workflows/validate.yml)
+<!-- Replace OWNER/REPO with your GitHub path to get a live CI badge -->
+[![validate](https://github.com/OWNER/REPO/actions/workflows/validate.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/validate.yml)
 
-A production-style DevOps platform for a containerised Python microservice (`orders-api`).
-It covers the full path from commit to production and back again when things break:
+A production-style, end-to-end AWS platform for a containerised Python microservice (`orders-api`).
+A request travels **Route53 → ALB (HTTPS, ACM) → EKS pods → ElastiCache Redis (cache) → RDS PostgreSQL**,
+and a commit travels **GitHub → Jenkins → ECR → Helm → EKS**. When a release breaks, CloudWatch and Lambda roll it back.
+
+* **Networking**: 3-tier VPC across 3 AZs (public: ALBs, private: EKS nodes + Redis, isolated: RDS with no internet route)
+* **DNS and TLS**: Route53 hosted zone, ACM certificate validated through DNS, ExternalDNS creating records from Ingress hosts, HTTP→HTTPS redirect
+* **Database**: RDS PostgreSQL 16 (encrypted, TLS enforced, automated backups, storage autoscaling, optional Multi-AZ, slow-query logging), password generated and rotated in Secrets Manager and synced into Kubernetes by **External Secrets** via IRSA; versioned, advisory-locked schema migrations in an init container
 
 * **Docker**: multi-stage, non-root, read-only-filesystem image with a health check
 * **Kubernetes (EKS)**: Helm chart with HPA, PDB, startup/liveness/readiness probes, zero-downtime rolling updates, topology spread, NetworkPolicies, IRSA
 * **Jenkins**: declarative pipeline on Kubernetes agents: parallel quality gates, Kaniko build, Trivy scan, ECR push, atomic Helm deploy, smoke tests, manual prod approval, plus a rollback job
 * **AWS Lambda**: (1) alarm notifier that posts to Slack and **auto-triggers a Jenkins rollback** with DynamoDB-based cooldown, (2) scheduled **deploy-aware ECR cleanup**
 * **CloudWatch**: Container Insights, log metric filters on structured JSON logs, metric-math 5xx-rate alarm, composite alarm, Logs Insights queries, dashboard
-* **Terraform**: VPC, EKS, ECR, ElastiCache Redis, IAM/IRSA, SNS, Lambda, EventBridge, DynamoDB, Secrets Manager, CloudWatch
+* **Terraform**: VPC, EKS, ECR, RDS, ElastiCache, Route53, ACM, IAM/IRSA, SNS, Lambda, EventBridge, DynamoDB, Secrets Manager, CloudWatch
 
 ---
 
@@ -33,12 +39,19 @@ flowchart LR
       deployprod --> ssm[(SSM: deployed-tag)]
     end
 
+    user[User] -->|https://api.domain| r53[Route53]
+    r53 --> alb[ALB + ACM cert<br/>public subnets]
     subgraph EKS["Amazon EKS (private subnets)"]
-      alb[ALB Ingress] --> svc[orders-api Service]
-      svc --> pods[orders-api pods<br/>HPA 3-15]
-      pods --> redis[(ElastiCache Redis)]
+      alb --> svc[orders-api Service]
+      svc --> pods[orders-api pods<br/>HPA 3-15<br/>init: migrations]
+      eso[External Secrets] -->|K8s Secret| pods
+      xdns[ExternalDNS] -.records.-> r53
       fb[CloudWatch agent +<br/>Fluent Bit] -.logs/metrics.-> cw
     end
+    pods --> redis[(ElastiCache Redis<br/>cache)]
+    pods --> rds[(RDS PostgreSQL<br/>isolated subnets)]
+    rds -.master secret.-> sm[(Secrets Manager)]
+    sm --> eso
     deployprod --> EKS
 
     subgraph Observability
@@ -86,8 +99,9 @@ sequenceDiagram
 ## Repository layout
 
 ```
-app/                    Flask + Redis microservice, JSON logs, /metrics, probes, tests
-helm/orders-api/        Helm chart (Deployment, HPA, PDB, Ingress, NetworkPolicy, Redis for dev)
+app/                    Flask API: Postgres (SQLAlchemy), Redis cache, migrations, JSON logs, /metrics, tests
+helm/orders-api/        Helm chart (Deployment + migrate init container, HPA, PDB, HTTPS Ingress,
+                        ExternalSecret, NetworkPolicies, dev-only Postgres and Redis)
 Jenkinsfile             Main CI/CD pipeline
 jenkins/                Rollback pipeline + Kubernetes agent pod template
 lambdas/
@@ -95,6 +109,7 @@ lambdas/
   ecr_cleanup/          Deploy-aware ECR image cleanup with dry-run
   tests/                Unit tests with botocore Stubber
 terraform/              All AWS infrastructure
+k8s/                    Cluster add-ons (gp3 StorageClass, Kaniko ECR config)
 scripts/                kind bootstrap, smoke test, load test
 docs/interview-guide.md Resume bullets, design decisions, interview Q&A
 .github/workflows/      Lightweight validation on every push
@@ -103,6 +118,8 @@ docs/interview-guide.md Resume bullets, design decisions, interview Q&A
 ---
 
 ## Run it locally (no AWS needed)
+
+> Full walkthrough with every command, local and AWS: **[docs/setup-guide.md](docs/setup-guide.md)**
 
 **Prerequisites:** Docker, Python 3.12. For Kubernetes: kind, kubectl, helm.
 
@@ -139,35 +156,18 @@ To see the HPA scale, enable `autoscaling` in `values-kind.yaml`, then run `scri
 
 ## Deploy to AWS
 
-> Cost warning: EKS control plane, NAT gateway, nodes and ElastiCache cost money (roughly $8-10/day). Run `terraform destroy` when done.
+> Every step, with commands and checks, is in **[docs/setup-guide.md](docs/setup-guide.md)** (Part B: VPC → EKS → RDS/Redis → Route53/ACM → controllers → app → Jenkins → alerting → teardown).
 
-```bash
-cd terraform
-cp terraform.tfvars.example terraform.tfvars   # edit values
-terraform init && terraform apply
-$(terraform output -raw configure_kubectl)
-```
+> Cost warning: EKS, NAT gateway, nodes, RDS, ElastiCache and ALBs cost roughly **$10-12/day**, plus a domain (~$3-15/year). Tear it down when you finish practising.
 
-Then:
+In short:
 
-1. **Install the AWS Load Balancer Controller** with the role from `terraform output lb_controller_role_arn`
-   (`helm install aws-load-balancer-controller eks/aws-load-balancer-controller -n kube-system --set clusterName=orders-eks --set serviceAccount.annotations."eks\.amazonaws\.com/role-arn"=<arn>`).
-2. **Install Jenkins** in the `jenkins` namespace (official `jenkins/jenkins` Helm chart) with plugins:
-   kubernetes, workflow-aggregator, git, pipeline-utility-steps, slack, junit, timestamper.
-   Create service account `jenkins-agent` annotated with `terraform output jenkins_agent_role_arn`,
-   and ConfigMap `kaniko-ecr-config` containing `{"credsStore":"ecr-login"}`.
-3. Create a **multibranch pipeline** pointing at this repo (uses `Jenkinsfile`) and a pipeline job
-   **`orders-api-rollback`** using `jenkins/Jenkinsfile.rollback`. Add credential `aws-account-id` (secret text).
-4. **Set the alerting secret** (Slack webhook, Jenkins URL, user and API token):
-   ```bash
-   cat > secret.json <<'JSON'
-   {"slack_webhook_url":"https://hooks.slack.com/services/...","jenkins_url":"https://jenkins.example.com",
-    "jenkins_user":"alert-bot","jenkins_api_token":"..."}
-   JSON
-   aws secretsmanager put-secret-value --secret-id orders-api/alerting --secret-string file://secret.json && rm secret.json
-   ```
-5. Push to `main`. After the first prod deploy, copy the ALB ARN suffix into `alb_arn_suffix` and run `terraform apply` again to enable the ALB alarms and dashboard panels.
-6. Turn `ecr_cleanup_dry_run = false` once you have checked the dry-run output in the Lambda logs.
+1. `terraform apply` in stages: VPC, then EKS, then everything else (RDS, Redis, Route53/ACM, Lambdas, CloudWatch).
+2. Install the cluster controllers: AWS Load Balancer Controller, External Secrets Operator, ExternalDNS.
+3. Fill `helm/orders-api/values-prod.yaml` from `terraform output` (RDS address, secret ARN, IRSA role, cert ARN, hostname).
+4. Push the first image to ECR and `helm upgrade --install` dev and prod; open `https://api.<your-domain>/readyz`.
+5. Install Jenkins with `jenkins/values.yaml`, create the multibranch pipeline and the `orders-api-rollback` job; from then on, pushes to `main` deploy.
+6. Store the Slack/Jenkins alerting secret, set `alb_arn_suffix`, re-apply, and test the auto-rollback with `aws cloudwatch set-alarm-state`.
 
 ### Try the self-healing loop
 In dev, `CHAOS_ENABLED=true` exposes `/chaos/error`, which always returns 500.
@@ -188,6 +188,11 @@ Hit it in a loop, watch the 5xx-rate alarm fire, the Slack message arrive, and t
 | DynamoDB conditional write as a lock | A flapping alarm can't trigger a rollback storm |
 | ECR cleanup reads deployed tags from SSM | Lifecycle policies can't know which image is running; we never delete it |
 | Immutable ECR tags `<sha>-<build>` | Every deploy is traceable to a commit and can't be overwritten |
+| RDS in isolated subnets, SG allows only EKS nodes | The database has no route to or from the internet |
+| `manage_master_user_password` + External Secrets | The DB password is never in Git, Terraform state or Jenkins, and rotation flows into pods automatically |
+| Postgres = source of truth, Redis = cache | Redis outage degrades latency only; `/readyz` requires the DB, not the cache |
+| Migrations in an init container with an advisory lock | Schema is ready before the app starts; parallel pods don't race; Helm pre-install hooks can't see the chart's own Secrets |
+| ExternalDNS + ACM DNS validation | DNS and certificates are automated; no manual records to forget |
 
 ## Resume bullets and interview prep
 

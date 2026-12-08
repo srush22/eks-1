@@ -38,6 +38,25 @@ spec:
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels: {{- include "orders-api.selector" . | nindent 14 }}
+      initContainers:
+        # Apply DB migrations before the app starts (idempotent, advisory-locked)
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "src.migrate"]
+          envFrom:
+            - configMapRef:
+                name: {{ include "orders-api.fullname" . }}
+          env: {{- include "orders-api.dbEnv" . | nindent 12 }}
+          volumeMounts:
+            - { name: db-credentials, mountPath: /var/run/secrets/db, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
       containers:
         - name: orders-api
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -51,6 +70,7 @@ spec:
           env:
             - name: APP_VERSION
               value: {{ .Values.image.tag | quote }}
+            {{- include "orders-api.dbEnv" . | nindent 12 }}
           startupProbe:
             httpGet: { path: /healthz, port: http }
             failureThreshold: 30
@@ -75,9 +95,14 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - { name: db-credentials, mountPath: /var/run/secrets/db, readOnly: true }
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: db-credentials
+          secret:
+            secretName: {{ include "orders-api.dbSecret" . }}
+            items: [{ key: password, path: password }]
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

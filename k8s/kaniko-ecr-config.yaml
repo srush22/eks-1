@@ -1,0 +1,8 @@
+# Tells Kaniko to authenticate to ECR with the built-in ecr-login helper (uses the pod's IRSA role).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kaniko-ecr-config
+  namespace: jenkins
+data:
+  config.json: '{"credsStore":"ecr-login"}'
